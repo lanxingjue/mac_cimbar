@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#1a1a2e">
+<title>QRFile — 扫码离线传文件</title>
+
+<!-- PWA manifest -->
+<link rel="manifest" href="manifest.json">
+
+<style>
+  /* ─── 全局重置 ─── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #1a1a2e;
+    color: #e0e0e0;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ─── 头部 ─── */
+  header {
+    background: #16213e;
+    padding: 16px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #0f3460;
+  }
+  header h1 { font-size: 20px; font-weight: 600; color: #e94560; }
+  header .badge {
+    font-size: 12px;
+    background: #e94560;
+    color: white;
+    padding: 2px 8px;
+    border-radius: 10px;
+  }
+
+  /* ─── 主区域 ─── */
+  main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    gap: 12px;
+  }
+
+  /* ─── 预览区域 ─── */
+  .preview-container {
+    position: relative;
+    background: #0f3460;
+    border-radius: 12px;
+    overflow: hidden;
+    aspect-ratio: 16/9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .preview-container video, .preview-container canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .preview-placeholder {
+    text-align: center;
+    color: #888;
+  }
+  .preview-placeholder .icon { font-size: 48px; margin-bottom: 8px; }
+  .preview-placeholder p { font-size: 14px; }
+
+  /* ─── 控制栏 ─── */
+  .controls {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  button {
+    flex: 1;
+    min-width: 100px;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  button:active { transform: scale(0.96); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .btn-primary {
+    background: #e94560;
+    color: white;
+  }
+  .btn-primary:hover:not(:disabled) { background: #d63851; }
+
+  .btn-secondary {
+    background: #0f3460;
+    color: #e0e0e0;
+  }
+  .btn-secondary:hover:not(:disabled) { background: #1a4a80; }
+
+  .btn-success {
+    background: #27ae60;
+    color: white;
+  }
+  .btn-danger {
+    background: #c0392b;
+    color: white;
+  }
+
+  /* ─── 状态面板 ─── */
+  .status-panel {
+    background: #16213e;
+    border-radius: 8px;
+    padding: 12px 16px;
+    display: none;
+  }
+  .status-panel.active { display: block; }
+
+  .status-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    font-size: 13px;
+  }
+  .status-item .label { color: #888; }
+  .status-item .value { color: #e0e0e0; font-weight: 500; }
+
+  /* 进度条 */
+  .progress-bar {
+    width: 100%;
+    height: 6px;
+    background: #0f3460;
+    border-radius: 3px;
+    margin-top: 8px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #e94560, #27ae60);
+    border-radius: 3px;
+    transition: width 0.3s;
+    width: 0%;
+  }
+
+  /* ─── 底部 ─── */
+  footer {
+    text-align: center;
+    padding: 12px;
+    font-size: 12px;
+    color: #555;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>QRFile</h1>
+  <span class="badge">路线 B · PWA</span>
+</header>
+
+<main>
+  <!-- 摄像头/预览 -->
+  <div class="preview-container" id="preview">
+    <div class="preview-placeholder" id="placeholder">
+      <div class="icon">📷</div>
+      <p>点击"开始扫描"<br>将摄像头对准 cimbar 码流</p>
+    </div>
+    <video id="camera" playsinline muted style="display:none"></video>
+    <canvas id="overlay" style="display:none"></canvas>
+  </div>
+
+  <!-- 控制按钮 -->
+  <div class="controls">
+    <button id="btnStart" class="btn-primary" onclick="startCamera()">📷 开始扫描</button>
+    <button id="btnStop" class="btn-danger" onclick="stopDecode()" disabled>⏹ 停止</button>
+    <button id="btnSave" class="btn-success" onclick="saveFile()" disabled>💾 保存文件</button>
+  </div>
+
+  <!-- 状态面板 -->
+  <div class="status-panel active" id="statusPanel">
+    <div class="status-item">
+      <span class="label">状态</span>
+      <span class="value" id="statusText">等待开始</span>
+    </div>
+    <div class="status-item">
+      <span class="label">已捕获帧</span>
+      <span class="value" id="frameCount">0</span>
+    </div>
+    <div class="status-item">
+      <span class="label">已解码帧</span>
+      <span class="value" id="decodedCount">0</span>
+    </div>
+    <div class="status-item">
+      <span class="label">文件大小</span>
+      <span class="value" id="fileSize">--</span>
+    </div>
+    <div class="progress-bar">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  QRFile · 基于 libcimbar · 无需网络
+</footer>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// QRFile PWA — 浏览器端解码器
+// ═══════════════════════════════════════════════════════════════
+
+const STATE = {
+  IDLE: 'idle',
+  SCANNING: 'scanning',
+  DECODING: 'decoding',
+  COMPLETE: 'complete',
+};
+
+let state = STATE.IDLE;
+let stream = null;
+let videoTrack = null;
+let animationId = null;
+let frameCount = 0;
+let decodedFrames = new Set();
+let decodedData = null;
+
+// DOM 引用
+const video = document.getElementById('camera');
+const overlay = document.getElementById('overlay');
+const placeholder = document.getElementById('placeholder');
+const btnStart = document.getElementById('btnStart');
+const btnStop = document.getElementById('btnStop');
+const btnSave = document.getElementById('btnSave');
+const statusText = document.getElementById('statusText');
+const frameCountEl = document.getElementById('frameCount');
+const decodedCountEl = document.getElementById('decodedCount');
+const fileSizeEl = document.getElementById('fileSize');
+const progressFill = document.getElementById('progressFill');
+
+// ─── 核心函数 ──────────────────────────────────────────────────
+
+async function startCamera() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: 'environment',  // 后置摄像头
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    });
+
+    video.srcObject = stream;
+    video.play();
+    video.style.display = 'block';
+    placeholder.style.display = 'none';
+    overlay.style.display = 'block';
+
+    btnStart.disabled = true;
+    btnStop.disabled = false;
+    state = STATE.SCANNING;
+    statusText.textContent = '📡 扫描中...';
+    frameCount = 0;
+
+    // 尺寸匹配
+    overlay.width = video.videoWidth || 1280;
+    overlay.height = video.videoHeight || 720;
+
+    // 开始解码循环
+    decodeLoop();
+
+  } catch (err) {
+    console.error('摄像头启动失败:', err);
+    statusText.textContent = `❌ 错误: ${err.message}`;
+  }
+}
+
+function stopDecode() {
+  if (animationId) {
+    cancelAnimationFrame(animationId);
+    animationId = null;
+  }
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  video.style.display = 'none';
+  overlay.style.display = 'none';
+  placeholder.style.display = 'block';
+
+  state = STATE.IDLE;
+  btnStart.disabled = false;
+  btnStop.disabled = true;
+  statusText.textContent = '⏹ 已停止';
+}
+
+function decodeLoop() {
+  if (state === STATE.IDLE) return;
+
+  const ctx = overlay.getContext('2d');
+  ctx.drawImage(video, 0, 0, overlay.width, overlay.height);
+
+  frameCount++;
+  frameCountEl.textContent = frameCount;
+
+  // TODO: 在这里调用 WASM 解码器
+  // await wasmDecoder.scanExtractDecode(imageData);
+  // if (decoded) {
+  //   decodedFrames.add(frameId);
+  //   decodedCountEl.textContent = decodedFrames.size;
+  // }
+
+  // 更新状态（每 30 帧更新一次）
+  if (frameCount % 30 === 0) {
+    statusText.textContent = `📡 扫描中... ${frameCount} 帧`;
+  }
+
+  animationId = requestAnimationFrame(decodeLoop);
+}
+
+function saveFile() {
+  if (!decodedData) {
+    alert('没有可保存的文件');
+    return;
+  }
+  // TODO: 保存解码后的文件
+  // 使用 File System Access API 或 download blob
+  alert('文件解码完成！保存功能待 WASM 集成后实现');
+}
+
+// ─── Service Worker 注册（PWA 离线支持） ──────────────────────
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(console.warn);
+}
+
+console.log('QRFile PWA 已加载');
+</script>
+</body>
+</html>

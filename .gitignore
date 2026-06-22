@@ -1,0 +1,12 @@
+build/
+dist/
+*.o
+*.a
+*.so
+*.dylib
+node_modules/
+.DS_Store
+*.png
+*.mp4
+frames/
+third_party/libcimbar/build/

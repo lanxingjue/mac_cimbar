@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec "/Users/wangerde/code/qrfile/third_party/libcimbar/build/build/src/exe/cimbar_extract/cimbar_extract" "$@"
